@@ -16,8 +16,13 @@ LINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 # Hidden folders (.claude, .obsidian, .git, .trash), the page templates and
 # the scripts folder hold instructions and tooling, not knowledge, so they are
 # never counted as pages. Same for CLAUDE.md and README.md wherever they sit.
-SKIP_DIRS = {"node_modules", "raw", "templates", "scripts"}
+SKIP_DIRS = {"node_modules", "raw", "templates", "scripts",
+             "原始", "归档", "模板"}
 SKIP_FILES = {"CLAUDE.md", "README.md"}
+# Links to files Obsidian keeps beside notes (.base, .canvas, images) are not
+# page links, so they are ignored rather than reported as broken.
+NONPAGE_EXT = {"base", "canvas", "png", "jpg", "jpeg", "gif", "svg", "webp",
+               "pdf", "mp4", "mp3", "zip"}
 
 
 def is_page(name):
@@ -60,6 +65,30 @@ def aliases_of(text):
     return [a.strip().strip("\"'") for a in m2.group(1).split(",") if a.strip()]
 
 
+def norm_target(target):
+    k = target.strip().lstrip("/").rstrip("\\").strip().lower()
+    if k.endswith(".md"):
+        k = k[:-3]
+    if k.rsplit(".", 1)[-1] in NONPAGE_EXT:
+        return None
+    return k
+
+
+def rel_key(path, vault):
+    rel = os.path.relpath(path, vault).replace(os.sep, "/")
+    return os.path.splitext(rel)[0].lower()
+
+
+def all_page_keys(vault):
+    keys = set()
+    for dirpath, dirnames, filenames in os.walk(vault):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if name.endswith(".md"):
+                keys.add(rel_key(os.path.join(dirpath, name), vault))
+    return keys
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("vault")
@@ -70,9 +99,11 @@ def main():
         sys.exit(f"not a directory: {args.vault}")
 
     pages = collect(args.vault)
+    known = all_page_keys(args.vault)
     names = {}
     for path, text in pages.items():
-        names[title_of(path, text).lower()] = path
+        names.setdefault(title_of(path, text).lower(), path)
+        names.setdefault(rel_key(path, args.vault), path)
         for a in aliases_of(text):
             names.setdefault(a.lower(), path)
 
@@ -82,13 +113,15 @@ def main():
 
     for path, text in pages.items():
         for target in LINK.findall(text):
-            key = target.strip().lower()
+            key = norm_target(target)
+            if key is None:
+                continue
             if key in names:
                 dest = names[key]
                 if dest != path:
                     outbound[path].add(dest)
                     inbound[dest].add(path)
-            else:
+            elif key not in known:
                 broken.append((path, target.strip()))
 
     orphans = [p for p in pages if not inbound[p] and not p.endswith(("index.md", "log.md", "README.md"))]
