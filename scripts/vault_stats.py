@@ -18,8 +18,11 @@ TYPE = re.compile(r"^type:\s*(\S+)", re.M)
 # Hidden folders (.claude, .obsidian, .git, .trash), the page templates and
 # the scripts folder hold instructions and tooling, not knowledge, so they are
 # never counted as pages. Same for CLAUDE.md and README.md wherever they sit.
-SKIP_DIRS = {"node_modules", "raw", "templates", "scripts"}
+SKIP_DIRS = {"node_modules", "raw", "templates", "scripts",
+             "原始", "归档", "模板"}
 SKIP_FILES = {"CLAUDE.md", "README.md"}
+NONPAGE_EXT = {"base", "canvas", "png", "jpg", "jpeg", "gif", "svg", "webp",
+               "pdf", "mp4", "mp3", "zip"}
 
 
 def is_page(name):
@@ -28,6 +31,20 @@ def is_page(name):
 
 def prune(dirnames):
     dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+
+
+def norm_target(target):
+    k = target.strip().lstrip("/").rstrip("\\").strip().lower()
+    if k.endswith(".md"):
+        k = k[:-3]
+    if k.rsplit(".", 1)[-1] in NONPAGE_EXT:
+        return None
+    return k
+
+
+def rel_key(path, vault):
+    rel = os.path.relpath(path, vault).replace(os.sep, "/")
+    return os.path.splitext(rel)[0].lower()
 
 
 def main():
@@ -50,12 +67,18 @@ def main():
     if not pages:
         sys.exit("no markdown files found")
 
-    stems = {os.path.splitext(os.path.basename(p))[0].lower(): p for p in pages}
+    index = {}
+    for p in pages:
+        index.setdefault(os.path.splitext(os.path.basename(p))[0].lower(), p)
+        index.setdefault(rel_key(p, vault), p)
     indeg = defaultdict(int)
     total = 0
     for path, text in pages.items():
         for target in LINK.findall(text):
-            dest = stems.get(target.strip().lower())
+            key = norm_target(target)
+            if key is None:
+                continue
+            dest = index.get(key)
             if dest and dest != path:
                 indeg[dest] += 1
                 total += 1
